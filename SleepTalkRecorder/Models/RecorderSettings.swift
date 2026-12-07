@@ -34,7 +34,7 @@ struct RecorderSettings: Equatable, Codable, Sendable {
     static let `default` = RecorderSettings(
         thresholdDecibels: -35.0,
         silenceTimeoutSeconds: 3.0,
-        minimumDurationSeconds: 0.8,
+        minimumDurationSeconds: 0.4,
         preRollSeconds: 1.5,
         dimScreenDuringMonitoring: true,
         transcribeForFileName: true,

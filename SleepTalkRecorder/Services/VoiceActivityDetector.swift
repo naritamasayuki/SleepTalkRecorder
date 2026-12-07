@@ -22,6 +22,7 @@ struct VoiceActivityDetector: Sendable {
     private(set) var state: State = .monitoring
     private(set) var recordingDuration: TimeInterval = 0
     private(set) var silenceDuration: TimeInterval = 0
+    private(set) var activeSpeechDuration: TimeInterval = 0
     private(set) var peakDecibels: Float = -160.0
 
     var settings: RecorderSettings
@@ -41,6 +42,7 @@ struct VoiceActivityDetector: Sendable {
                 state = .recording
                 recordingDuration = clampedDuration
                 silenceDuration = 0
+                activeSpeechDuration = clampedDuration
                 peakDecibels = decibels
                 return .startRecording
             }
@@ -48,14 +50,16 @@ struct VoiceActivityDetector: Sendable {
 
         case .recording:
             recordingDuration += clampedDuration
+            if isAboveThreshold {
+                activeSpeechDuration += clampedDuration
+            }
             if decibels > peakDecibels {
                 peakDecibels = decibels
             }
 
             // 1クリップの最大録音長に達した場合は、エアコンやいびきによる巨大ファイル化を防ぐため区切って保存する
             if recordingDuration >= settings.maxClipDurationSeconds {
-                let effectiveSpeechDuration = recordingDuration - silenceDuration
-                let shouldSave = effectiveSpeechDuration >= settings.minimumDurationSeconds
+                let shouldSave = activeSpeechDuration >= settings.minimumDurationSeconds
                 reset()
                 return .finishRecording(shouldSave: shouldSave)
             }
@@ -66,8 +70,7 @@ struct VoiceActivityDetector: Sendable {
             } else {
                 silenceDuration += clampedDuration
                 if silenceDuration >= settings.silenceTimeoutSeconds {
-                    let effectiveSpeechDuration = recordingDuration - silenceDuration
-                    let shouldSave = effectiveSpeechDuration >= settings.minimumDurationSeconds
+                    let shouldSave = activeSpeechDuration >= settings.minimumDurationSeconds
                     reset()
                     return .finishRecording(shouldSave: shouldSave)
                 }
@@ -81,6 +84,7 @@ struct VoiceActivityDetector: Sendable {
         state = .monitoring
         recordingDuration = 0
         silenceDuration = 0
+        activeSpeechDuration = 0
         peakDecibels = -160.0
     }
 

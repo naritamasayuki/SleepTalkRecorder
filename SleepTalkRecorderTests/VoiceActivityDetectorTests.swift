@@ -102,4 +102,21 @@ final class VoiceActivityDetectorTests: XCTestCase {
         XCTAssertEqual(detector.process(decibels: -20.0, bufferDuration: 1.0), .finishRecording(shouldSave: true))
         XCTAssertEqual(detector.state, .monitoring)
     }
+
+    func testSavesIntermittentSpeechBasedOnActiveSpeechDuration() {
+        let settings = RecorderSettings(
+            thresholdDecibels: -35.0,
+            silenceTimeoutSeconds: 2.0,
+            minimumDurationSeconds: 0.4,
+            preRollSeconds: 1.0,
+            dimScreenDuringMonitoring: true
+        )
+        var detector = VoiceActivityDetector(settings: settings)
+
+        // 0.25秒発話 → 0.5秒無音（語間） → 0.25秒発話（累計発話 0.5秒 >= 0.4秒） → 2.0秒無音
+        XCTAssertEqual(detector.process(decibels: -20.0, bufferDuration: 0.25), .startRecording)
+        XCTAssertEqual(detector.process(decibels: -50.0, bufferDuration: 0.5), .continueRecording)
+        XCTAssertEqual(detector.process(decibels: -20.0, bufferDuration: 0.25), .continueRecording)
+        XCTAssertEqual(detector.process(decibels: -50.0, bufferDuration: 2.0), .finishRecording(shouldSave: true))
+    }
 }

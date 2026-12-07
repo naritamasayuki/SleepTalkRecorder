@@ -321,7 +321,8 @@ final class SleepAudioRecorder {
         autoStopDate = nil
 
         unregisterAudioNotifications()
-        let savedOnStop = processor?.finalizeIfNeeded() ?? false
+        // ユーザーが手動で停止した場合は、録音中と表示されていたクリップを最小録音時間未満でも必ず保存する
+        let savedOnStop = processor?.finalizeIfNeeded(forceSave: !endedAutomatically) ?? false
         cleanupEngine()
         deactivateAudioSession()
 
@@ -789,14 +790,13 @@ private final class AudioStreamProcessor: @unchecked Sendable {
     }
 
     @discardableResult
-    func finalizeIfNeeded() -> Bool {
+    func finalizeIfNeeded(forceSave: Bool = false) -> Bool {
         queue.sync {
             guard detector.state == .recording else {
                 ringBuffer.clear()
                 return false
             }
-            let effectiveSpeech = detector.recordingDuration - detector.silenceDuration
-            let shouldSave = effectiveSpeech >= detector.settings.minimumDurationSeconds
+            let shouldSave = forceSave || detector.activeSpeechDuration >= detector.settings.minimumDurationSeconds
             let peak = detector.peakDecibels
             let saved = finishRecordingFile(shouldSave: shouldSave, peakDecibels: peak)
             detector.reset()
