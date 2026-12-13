@@ -79,6 +79,8 @@ final class SleepAudioRecorder {
     private(set) var isMicTesting: Bool = false
     private(set) var isCalibratingNoiseFloor: Bool = false
     private(set) var pendingSessionSummary: SessionSummary?
+    /// 割り込み後の自動復帰をすべて試して失敗したか（画面の文言と「今すぐ再開」ボタンの出し分けに使う）
+    private(set) var resumeAfterInterruptionFailed = false
     var errorMessage: String?
 
     var settings: RecorderSettings {
@@ -108,6 +110,10 @@ final class SleepAudioRecorder {
     private var calibrationSamples: [Float] = []
     private var sessionInterruptions: [SessionSummary.InterruptionInterval] = []
     private var activeInterruptionStart: Date?
+    /// 割り込み後の再開リトライ中に確保しているバックグラウンド実行時間
+    private var resumeBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    /// 作り直し・割り込みで破棄したエンジン（プロセッサ）が保存したクリップ数の合計
+    private var savedByFinishedEngines = 0
 
     init(store: RecordingStore, settings: RecorderSettings = .load()) {
         self.store = store
@@ -141,6 +147,8 @@ final class SleepAudioRecorder {
     func dismissPendingSessionSummary() {
         pendingSessionSummary = nil
         SessionSummary.clearPending()
+        // 価値を体験したあとで初めて UMP → ATT を出す（App の scenePhase/.task が拾う）
+        UserDefaults.standard.set(true, forKey: "com.sleeptalkrecorder.hasSeenFirstMorning")
     }
 
     // MARK: - マイクテスト・ノイズフロア自動調整
@@ -216,6 +224,8 @@ final class SleepAudioRecorder {
         let recommended = min(max((noiseFloor + 8.0).rounded(), -55.0), -15.0)
         settings.thresholdDecibels = recommended
         logger.info("環境音キャリブレーション完了: ノイズフロア \(noiseFloor) dB -> 推奨しきい値 \(recommended) dB")
+        // 自動調整のために開始したマイクテストは、終わったら必ず止める（バックグラウンドでマイクが回り続けないように）
+        if !wasTesting { stopMicTest() }
         return recommended
     }
 
@@ -253,6 +263,8 @@ final class SleepAudioRecorder {
         if settings.transcribeForFileName {
             _ = await SpeechTranscriber.requestAuthorizationIfNeeded()
         }
+        // 夜中の中断・容量不足・朝のサマリーを知らせるため、初回の開始時に通知の許可を求める
+        _ = await BedtimeReminderManager.requestAuthorizationIfNeeded()
 
         // 開始遅延中でも画面ロック時にiOSにサスペンドされないよう、最初にオーディオセッションとエンジンを起動する
         let hasDelay = settings.startDelayMinutes > 0
@@ -275,6 +287,8 @@ final class SleepAudioRecorder {
         currentClipDuration = 0
         sessionInterruptions = []
         activeInterruptionStart = nil
+        resumeAfterInterruptionFailed = false
+        savedByFinishedEngines = 0
         startPeriodicStorageCheck()
 
         if hasDelay {
@@ -322,7 +336,7 @@ final class SleepAudioRecorder {
 
         unregisterAudioNotifications()
         // ユーザーが手動で停止した場合は、録音中と表示されていたクリップを最小録音時間未満でも必ず保存する
-        let savedOnStop = processor?.finalizeIfNeeded(forceSave: !endedAutomatically) ?? false
+        processor?.finalizeIfNeeded(forceSave: !endedAutomatically)
         cleanupEngine()
         deactivateAudioSession()
 
@@ -332,9 +346,18 @@ final class SleepAudioRecorder {
             activeInterruptionStart = nil
         }
 
-        let recordedCount = sessionRecordingCount + (savedOnStop ? 1 : 0)
+        // 保存の Task が MainActor に届く前に停止しても取りこぼさないよう、プロセッサ側の同期カウントを使う
+        let recordedCount = savedByFinishedEngines
+        savedByFinishedEngines = 0
         if let startedAt = sessionStartTime {
-            let shouldRecordSummary = recordedCount > 0 || endedAutomatically || endedDueToLowStorage || !sessionInterruptions.isEmpty
+            // 0件でも30分以上監視していれば「昨夜は0件」を朝に伝える（動いていたかどうかをユーザーが確かめられるように）
+            let ranLongEnough = finishedAt.timeIntervalSince(startedAt) >= 30 * 60
+            if ranLongEnough {
+                // サマリーの有無にかかわらず、一晩使ったら次の前面表示で UMP → ATT を始める
+                UserDefaults.standard.set(true, forKey: "com.sleeptalkrecorder.hasSeenFirstMorning")
+            }
+            let shouldRecordSummary = recordedCount > 0 || endedAutomatically || endedDueToLowStorage
+                || !sessionInterruptions.isEmpty || ranLongEnough
             if shouldRecordSummary {
                 let summary = SessionSummary(
                     startedAt: startedAt,
@@ -355,6 +378,7 @@ final class SleepAudioRecorder {
         sessionStartTime = nil
         sessionRecordingCount = 0
         sessionInterruptions = []
+        resumeAfterInterruptionFailed = false
 
         if endedDueToLowStorage {
             BedtimeReminderManager.sendLowStorageStoppedNotification()
@@ -428,7 +452,8 @@ final class SleepAudioRecorder {
         try session.setCategory(
             .playAndRecord,
             mode: .measurement,
-            options: [.defaultToSpeaker, .allowBluetoothHFP, .mixWithOthers]
+            // 録音は内蔵マイクで行い（HFP を使わない）、イヤホンで聞いている音は A2DP の高音質のまま流す
+            options: [.defaultToSpeaker, .allowBluetoothA2DP, .mixWithOthers]
         )
         try session.setActive(true)
     }
@@ -530,6 +555,9 @@ final class SleepAudioRecorder {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
         }
+        if let processor, !isMicTesting {
+            savedByFinishedEngines += processor.savedClipCount()
+        }
         audioEngine = nil
         processor = nil
     }
@@ -617,9 +645,25 @@ final class SleepAudioRecorder {
         }
     }
 
+    /// 自動復帰に失敗したとき、画面のボタンから手動で再開する
+    func resumeAfterInterruptionNow() {
+        guard state == .interrupted else { return }
+        resumeAfterInterruptionFailed = false
+        attemptResumeAfterInterruption(immediate: true)
+    }
+
+    private func endResumeBackgroundTask(matching id: UIBackgroundTaskIdentifier? = nil) {
+        guard resumeBackgroundTaskID != .invalid else { return }
+        // 後から走る古い Task の defer が、新しいタスクを終わらせないようにする
+        if let id, id != resumeBackgroundTaskID { return }
+        UIApplication.shared.endBackgroundTask(resumeBackgroundTaskID)
+        resumeBackgroundTaskID = .invalid
+    }
+
     private func handleInterruption(type: AVAudioSession.InterruptionType, options: AVAudioSession.InterruptionOptions) {
         switch type {
         case .began:
+            resumeAfterInterruptionFailed = false
             logger.info("オーディオ割り込みが発生しました")
             interruptionRetryTask?.cancel()
             interruptionRetryTask = nil
@@ -632,6 +676,7 @@ final class SleepAudioRecorder {
                 state = .interrupted
             }
         case .ended:
+            resumeAfterInterruptionFailed = false
             logger.info("オーディオ割り込みが終了しました (shouldResume: \(options.contains(.shouldResume)))")
             guard state == .interrupted else { return }
             // shouldResume の有無にかかわらず段階的にリトライし、朝まで止まりっぱなしを防ぐ
@@ -643,12 +688,24 @@ final class SleepAudioRecorder {
 
     private func attemptResumeAfterInterruption(immediate: Bool) {
         interruptionRetryTask?.cancel()
-        let retryDelays: [TimeInterval] = immediate ? [0.5, 3.0, 8.0] : [2.0, 5.0, 10.0]
+        // 音声I/Oが止まっている間はバックグラウンドで数秒しか動けないため、最初の試行は待たずに行う
+        let retryDelays: [TimeInterval] = immediate ? [0.0, 3.0, 8.0] : [0.5, 3.0, 8.0]
+
+        endResumeBackgroundTask()
+        let backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "ResumeAfterInterruption") { [weak self] in
+            // 期限切れ: 残りのリトライをやめ、必ずタスクを終える（終えないとアプリごと強制終了される）
+            self?.interruptionRetryTask?.cancel()
+            self?.endResumeBackgroundTask()
+        }
+        resumeBackgroundTaskID = backgroundTaskID
 
         interruptionRetryTask = Task { [weak self] in
             guard let self else { return }
+            defer { self.endResumeBackgroundTask(matching: backgroundTaskID) }
             for (attempt, delay) in retryDelays.enumerated() {
-                try? await Task.sleep(for: .seconds(delay))
+                if delay > 0 {
+                    try? await Task.sleep(for: .seconds(delay))
+                }
                 guard !Task.isCancelled, self.state == .interrupted else { return }
 
                 let stillCountingDown = (self.countdownEndTime ?? .distantPast) > Date()
@@ -676,6 +733,7 @@ final class SleepAudioRecorder {
 
             // 全リトライ失敗時はローカル通知とエラーメッセージで必ずユーザーに知らせる
             self.logger.error("割り込み後の再開リトライがすべて失敗しました")
+            self.resumeAfterInterruptionFailed = true
             self.errorMessage = String(localized: "Failed to resume recording after interruption.")
             BedtimeReminderManager.sendInterruptionFailureNotification()
         }
@@ -693,7 +751,7 @@ final class SleepAudioRecorder {
     private func restartEngine(reconfigureSession: Bool) {
         guard state == .monitoring || state == .recording || state == .countdown else { return }
         let wasCountdown = state == .countdown
-        let savedClip = processor?.finalizeIfNeeded() ?? false
+        processor?.finalizeIfNeeded()
         cleanupEngine()
         do {
             if reconfigureSession {
@@ -703,10 +761,6 @@ final class SleepAudioRecorder {
             state = wasCountdown ? .countdown : .monitoring
             // 成功時は onRecordingSaved の Task（state != .idle）が +1 するので、ここでは数えない
         } catch {
-            // このあと stopMonitoring() で .idle になり Task 側では加算されないため、ここで計上する
-            if savedClip {
-                sessionRecordingCount += 1
-            }
             logger.error("エンジン再構成に失敗しました: \(error.localizedDescription, privacy: .public)")
             errorMessage = String(localized: "Could not resume audio monitoring.")
             BedtimeReminderManager.sendInterruptionFailureNotification()
@@ -732,6 +786,8 @@ private final class AudioStreamProcessor: @unchecked Sendable {
     private var activeFileName: String?
     private var recordingStartDate: Date?
     private var recordedDuration: TimeInterval = 0
+    /// このプロセッサで保存したクリップ数（処理キュー上で同期的に数える）
+    private var savedCount = 0
 
     private let onLevelUpdate: @Sendable (Float, Bool, TimeInterval) -> Void
     private let onRecordingSaved: @Sendable (RecordingItem) -> Void
@@ -789,6 +845,11 @@ private final class AudioStreamProcessor: @unchecked Sendable {
         }
     }
 
+    /// 保存済みクリップ数を処理キューの順序どおりに取得する
+    func savedClipCount() -> Int {
+        queue.sync { savedCount }
+    }
+
     @discardableResult
     func finalizeIfNeeded(forceSave: Bool = false) -> Bool {
         queue.sync {
@@ -796,7 +857,9 @@ private final class AudioStreamProcessor: @unchecked Sendable {
                 ringBuffer.clear()
                 return false
             }
-            let shouldSave = forceSave || detector.activeSpeechDuration >= detector.settings.minimumDurationSeconds
+            // 手動停止時でも、停止操作の直前1.5秒以内に始まった短い音（画面タップ・端末を持ち上げた音）は保存しない
+            let startedJustBeforeStop = detector.recordingDuration < 1.5
+            let shouldSave = detector.meetsMinimumDuration || (forceSave && !startedJustBeforeStop)
             let peak = detector.peakDecibels
             let saved = finishRecordingFile(shouldSave: shouldSave, peakDecibels: peak)
             detector.reset()
@@ -933,6 +996,7 @@ private final class AudioStreamProcessor: @unchecked Sendable {
                 duration: savedDuration,
                 peakDecibels: peakDecibels
             )
+            savedCount += 1
             onRecordingSaved(item)
             return true
         } else {

@@ -1,5 +1,7 @@
 import AppIntents
+import AppTrackingTransparency
 import SwiftUI
+import UserNotifications
 
 /// アプリ全体で単一のストア・レコーダー・広告同意マネージャーを共有するコンテナ（マルチシーン重複を防止）
 @MainActor
@@ -75,8 +77,20 @@ struct SleepTalkShortcuts: AppShortcutsProvider {
 struct SleepTalkRecorderApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("com.sleeptalkrecorder.hasCompletedOnboarding") private var hasCompletedOnboarding = false
+    /// 最初の朝のサマリーを閉じたか（SleepAudioRecorder.dismissPendingSessionSummary / stopMonitoring で true にする）
+    @AppStorage("com.sleeptalkrecorder.hasSeenFirstMorning") private var hasSeenFirstMorning = false
 
     private let dependencies = AppDependencies.shared
+
+    init() {
+        UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
+    }
+
+    /// 最初の一晩を終えたか、すでに ATT に回答済み（＝既存ユーザー）なら同意フローを始める
+    private var isReadyForConsentFlow: Bool {
+        hasCompletedOnboarding
+            && (hasSeenFirstMorning || ATTrackingManager.trackingAuthorizationStatus != .notDetermined)
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -87,12 +101,12 @@ struct SleepTalkRecorderApp: App {
                 consentManager: dependencies.consentManager
             )
             .task {
-                guard hasCompletedOnboarding else { return }
+                guard isReadyForConsentFlow else { return }
                 try? await Task.sleep(for: .milliseconds(400))
                 await dependencies.consentManager.requestConsentAndStartAdsIfNeeded()
             }
             .onChange(of: scenePhase) { _, newPhase in
-                guard newPhase == .active, hasCompletedOnboarding else { return }
+                guard newPhase == .active, isReadyForConsentFlow else { return }
                 Task {
                     // オンボーディング済みのユーザーのみ、前面表示後に UMP → ATT → AdMob を初期化する
                     try? await Task.sleep(for: .milliseconds(500))

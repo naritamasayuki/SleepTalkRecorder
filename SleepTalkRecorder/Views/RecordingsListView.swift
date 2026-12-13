@@ -12,13 +12,14 @@ struct RecordingsListView: View {
     @State private var showFavoritesOnly = false
     @State private var showDeleteAllConfirm = false
     @State private var showDeleteNonFavoritesConfirm = false
+    @State private var reviewPendingAfterPlayback = false
 
     private var filteredRecordings: [RecordingItem] {
         showFavoritesOnly ? store.recordings.filter(\.isFavorite) : store.recordings
     }
 
     private var groupedSections: [(day: Date, items: [RecordingItem])] {
-        RecordingStore.groupedByDay(filteredRecordings)
+        RecordingStore.groupedByNight(filteredRecordings)
     }
 
     var body: some View {
@@ -83,6 +84,13 @@ struct RecordingsListView: View {
             .navigationTitle("Recordings (\(store.recordings.count))")
             .onAppear {
                 store.markAllAsRead()
+            }
+            .onChange(of: playbackManager.completedPlaybackCount) { _, _ in
+                // 最後まで聞き終えたときだけ出す（監視開始・削除・マイクテストによる stop() では出さない）
+                guard reviewPendingAfterPlayback, !isMonitoring else { return }
+                reviewPendingAfterPlayback = false
+                ReviewPromptManager.markPromptShown()
+                requestReview()
             }
             .toolbar {
                 if !store.recordings.isEmpty {
@@ -174,10 +182,9 @@ struct RecordingsListView: View {
                 Button {
                     let wasPlaying = isPlayingThis
                     playbackManager.togglePlayback(for: item, fileURL: fileURL)
-                    // 録音を実際に再生したタイミングで自然なレビュー依頼条件をチェックする
+                    // 押した瞬間ではなく、聞き終わったあとにレビュー依頼を出す
                     if !wasPlaying, ReviewPromptManager.shouldRequestReview(totalRecordingsCount: store.recordings.count) {
-                        ReviewPromptManager.markPromptShown()
-                        requestReview()
+                        reviewPendingAfterPlayback = true
                     }
                 } label: {
                     Image(systemName: isPlayingThis ? "pause.circle.fill" : "play.circle.fill")
@@ -257,14 +264,19 @@ struct RecordingsListView: View {
         .padding(.vertical, 4)
     }
 
-    private func sectionHeaderTitle(for day: Date) -> String {
-        if Calendar.current.isDateInToday(day) {
-            return String(localized: "Today")
+    private func sectionHeaderTitle(for nightStart: Date) -> String {
+        // 「夜」の日付（正午区切り）で見出しを付ける。昨日の夜〜今朝は「昨夜」、今日の正午以降は「今夜」
+        let calendar = Calendar.current
+        let todayStart = calendar.startOfDay(for: Date())
+        let lastNight = calendar.date(byAdding: .day, value: -1, to: todayStart) ?? todayStart
+        if nightStart == todayStart {
+            return String(localized: "Tonight")
         }
-        if Calendar.current.isDateInYesterday(day) {
-            return String(localized: "Yesterday")
+        if nightStart == lastNight {
+            return String(localized: "Last Night")
         }
-        return day.formatted(date: .abbreviated, time: .omitted)
+        let dateText = nightStart.formatted(date: .abbreviated, time: .omitted)
+        return String(localized: "Night of \(dateText)")
     }
 
     private func formatTime(_ seconds: TimeInterval) -> String {

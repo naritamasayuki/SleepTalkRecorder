@@ -204,6 +204,22 @@ final class RecordingStore {
             .sorted { $0.day > $1.day }
     }
 
+    /// 録音アイテムを「夜」ごと（正午で区切る）にグルーピングする。0時をまたいだ一晩の録音を1つの見出しにまとめる
+    static func groupedByNight(
+        _ items: [RecordingItem],
+        calendar: Calendar = .current
+    ) -> [(day: Date, items: [RecordingItem])] {
+        let grouped = Dictionary(grouping: items) { item in
+            // 12時より前の録音は前日の夜として扱う
+            calendar.startOfDay(for: item.createdAt.addingTimeInterval(-12 * 60 * 60))
+        }
+        return grouped
+            .map { day, dayItems in
+                (day: day, items: dayItems.sorted { $0.createdAt > $1.createdAt })
+            }
+            .sorted { $0.day > $1.day }
+    }
+
     /// すべての録音アイテムと音声ファイルを削除する
     func deleteAll() {
         for item in recordings {

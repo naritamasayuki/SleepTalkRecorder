@@ -4417,6 +4417,102 @@
           }
         }
       }
+    },
+    "Resume Monitoring Now": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume Monitoring Now"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今すぐ再開"
+          }
+        }
+      }
+    },
+    "Could not resume automatically. Tap \"Resume Monitoring Now\" to continue.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not resume automatically. Tap \"Resume Monitoring Now\" to continue."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動で再開できませんでした。「今すぐ再開」をタップしてください。"
+          }
+        }
+      }
+    },
+    "Stop monitoring to change the timers.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop monitoring to change the timers."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タイマーは監視を停止すると変更できます。"
+          }
+        }
+      }
+    },
+    "Tonight": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tonight"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今夜"
+          }
+        }
+      }
+    },
+    "Last Night": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last Night"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "昨夜"
+          }
+        }
+      }
+    },
+    "Night of %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Night of %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@の夜"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

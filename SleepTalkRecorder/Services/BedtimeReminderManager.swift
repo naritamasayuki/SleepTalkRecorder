@@ -103,15 +103,17 @@ enum BedtimeReminderManager {
             } else {
                 body = String(localized: "Overnight monitoring finished. No sleep talk was detected last night.")
             }
+            // 自動停止の時刻は起床前のことがあるため、音を鳴らさず通知センターに置くだけにする
             await postImmediateNotification(
                 identifier: "com.sleeptalkrecorder.morningSummary",
                 title: String(localized: "Good Morning!"),
-                body: body
+                body: body,
+                silent: true
             )
         }
     }
 
-    private static func postImmediateNotification(identifier: String, title: String, body: String) async {
+    private static func postImmediateNotification(identifier: String, title: String, body: String, silent: Bool = false) async {
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
         guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
@@ -120,7 +122,12 @@ enum BedtimeReminderManager {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        content.sound = .default
+        if silent {
+            content.sound = nil
+            content.interruptionLevel = .passive
+        } else {
+            content.sound = .default
+        }
 
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1.0, repeats: false)
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
@@ -129,5 +136,17 @@ enum BedtimeReminderManager {
         } catch {
             logger.error("ローカル通知の送信に失敗しました: \(error.localizedDescription, privacy: .public)")
         }
+    }
+}
+
+/// アプリが前面にあるときもローカル通知（割り込み失敗・容量不足・朝のサマリー）を表示する
+final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate, Sendable {
+    static let shared = NotificationPresenter()
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .list]
     }
 }

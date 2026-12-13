@@ -266,20 +266,23 @@ struct AnalysisView: View {
                 }
             }
 
-            Chart(data.hourlyBuckets) { bucket in
+            // 夜（18時）始まりで並べ、日付をまたぐ一晩の分布が左右に分かれないようにする
+            let nightOrder = Array(18..<24) + Array(0..<18)
+            Chart(nightOrder.map { data.hourlyBuckets[$0] }) { bucket in
                 BarMark(
-                    x: .value("Hour", bucket.hour),
+                    x: .value("Hour", String(bucket.hour)),
                     y: .value("Count", bucket.count)
                 )
                 .foregroundStyle(bucket.hour == data.peakHour ? Color.cyan : Color.indigo.opacity(0.8))
                 .cornerRadius(3)
             }
+            .chartXScale(domain: nightOrder.map(String.init))
             .chartXAxis {
-                AxisMarks(values: [0, 3, 6, 9, 12, 15, 18, 21]) { value in
+                AxisMarks(values: ["18", "21", "0", "3", "6", "9", "12", "15"]) { value in
                     AxisGridLine()
                     AxisValueLabel {
-                        if let hour = value.as(Int.self) {
-                            Text("\(hour)")
+                        if let hour = value.as(String.self) {
+                            Text(hour)
                                 .font(.caption2)
                         }
                     }

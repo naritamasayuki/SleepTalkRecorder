@@ -122,6 +122,11 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    if recorder.state != .idle {
+                        Text("Stop monitoring to change the timers.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     Picker("Start Delay Timer", selection: $recorder.settings.startDelayMinutes) {
                         Text("Off").tag(0)
                         Text("15 min").tag(15)
@@ -129,6 +134,7 @@ struct SettingsView: View {
                         Text("45 min").tag(45)
                         Text("60 min").tag(60)
                     }
+                    .disabled(recorder.state != .idle)
 
                     Picker("Auto-Stop Timer", selection: $recorder.settings.autoStopHours) {
                         Text("Off").tag(0)
@@ -137,6 +143,7 @@ struct SettingsView: View {
                         Text("8 hours").tag(8)
                         Text("10 hours").tag(10)
                     }
+                    .disabled(recorder.state != .idle)
 
                     Picker("Auto-Delete Old Clips", selection: $recorder.settings.retentionDays) {
                         Text("Never").tag(0)

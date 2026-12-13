@@ -35,9 +35,7 @@ struct ContentView: View {
                             selectedTab = .recordings
                         },
                         onOnboardingCompleted: {
-                            Task {
-                                await consentManager.requestConsentAndStartAdsIfNeeded()
-                            }
+                            // 同意・ATT はオンボーディング直後ではなく、最初の朝のサマリーを閉じたあと（App 側の判定）に出す
                         }
                     )
                     .tag(AppTab.monitor)
@@ -94,15 +92,11 @@ struct ContentView: View {
             .ignoresSafeArea()
             .overlay {
                 VStack(spacing: 20) {
-                    Image(systemName: recorder.state == .recording ? "waveform" : "moon.zzz.fill")
+                    Image(systemName: overlayIconName)
                         .font(.system(size: 48))
-                        .foregroundStyle(recorder.state == .recording ? .red.opacity(0.65) : .indigo.opacity(0.45))
+                        .foregroundStyle(overlayIconColor)
 
-                    Text(
-                        recorder.state == .recording
-                            ? "Recording sleep talk..."
-                            : (recorder.state == .countdown ? "Waiting to Start" : "Monitoring overnight")
-                    )
+                    Text(overlayTitle)
                     .font(.headline)
                     .foregroundStyle(.white.opacity(0.4))
 
@@ -122,5 +116,30 @@ struct ContentView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityHint(Text("Tap anywhere to return to normal view"))
+    }
+
+    private var overlayIconName: String {
+        switch recorder.state {
+        case .recording: "waveform"
+        case .interrupted: "pause.circle.fill"
+        default: "moon.zzz.fill"
+        }
+    }
+
+    private var overlayIconColor: Color {
+        switch recorder.state {
+        case .recording: .red.opacity(0.65)
+        case .interrupted: .orange.opacity(0.6)
+        default: .indigo.opacity(0.45)
+        }
+    }
+
+    private var overlayTitle: LocalizedStringKey {
+        switch recorder.state {
+        case .recording: "Recording sleep talk..."
+        case .countdown: "Waiting to Start"
+        case .interrupted: "Interrupted"
+        default: "Monitoring overnight"
+        }
     }
 }

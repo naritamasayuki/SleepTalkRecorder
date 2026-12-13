@@ -100,12 +100,23 @@ struct RecorderSettings: Equatable, Codable, Sendable {
     }
 
     private static let storageKey = "com.sleeptalkrecorder.settings"
+    private static let schemaVersionKey = "com.sleeptalkrecorder.settingsSchemaVersion"
+    private static let currentSchemaVersion = 2
 
     /// 指定された UserDefaults から設定を読み込む
     static func load(from userDefaults: UserDefaults = .standard) -> RecorderSettings {
         guard let data = userDefaults.data(forKey: storageKey),
-              let decoded = try? JSONDecoder().decode(RecorderSettings.self, from: data) else {
+              var decoded = try? JSONDecoder().decode(RecorderSettings.self, from: data) else {
+            userDefaults.set(currentSchemaVersion, forKey: schemaVersionKey)
             return .default
+        }
+        // v1.2.1 以前の既定値 0.8 秒が保存されたままのユーザーを、新しい既定値 0.4 秒へ移行する
+        if userDefaults.integer(forKey: schemaVersionKey) < currentSchemaVersion {
+            if abs(decoded.minimumDurationSeconds - 0.8) < 0.001 {
+                decoded.minimumDurationSeconds = Self.default.minimumDurationSeconds
+            }
+            userDefaults.set(currentSchemaVersion, forKey: schemaVersionKey)
+            decoded.save(to: userDefaults)
         }
         return decoded.clamped()
     }

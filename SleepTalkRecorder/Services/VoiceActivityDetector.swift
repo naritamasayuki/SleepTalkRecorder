@@ -27,6 +27,18 @@ struct VoiceActivityDetector: Sendable {
 
     var settings: RecorderSettings
 
+    /// 録音開始から最後にしきい値を超えたバッファの終わりまでの長さ（語間の短い無音を含む）
+    var speechSpanDuration: TimeInterval {
+        max(0, recordingDuration - silenceDuration)
+    }
+
+    /// 最小録音時間を満たしているか。語間の無音を含む区間で判定して途切れがちな小声を拾い、
+    /// しきい値を超えた時間の合計が最小時間の半分未満（離れた単発音2〜3回など）は除外する
+    var meetsMinimumDuration: Bool {
+        speechSpanDuration >= settings.minimumDurationSeconds
+            && activeSpeechDuration >= settings.minimumDurationSeconds * 0.5
+    }
+
     init(settings: RecorderSettings = .default) {
         self.settings = settings.clamped()
     }
@@ -59,7 +71,7 @@ struct VoiceActivityDetector: Sendable {
 
             // 1クリップの最大録音長に達した場合は、エアコンやいびきによる巨大ファイル化を防ぐため区切って保存する
             if recordingDuration >= settings.maxClipDurationSeconds {
-                let shouldSave = activeSpeechDuration >= settings.minimumDurationSeconds
+                let shouldSave = meetsMinimumDuration
                 reset()
                 return .finishRecording(shouldSave: shouldSave)
             }
@@ -70,7 +82,7 @@ struct VoiceActivityDetector: Sendable {
             } else {
                 silenceDuration += clampedDuration
                 if silenceDuration >= settings.silenceTimeoutSeconds {
-                    let shouldSave = activeSpeechDuration >= settings.minimumDurationSeconds
+                    let shouldSave = meetsMinimumDuration
                     reset()
                     return .finishRecording(shouldSave: shouldSave)
                 }

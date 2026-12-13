@@ -10,6 +10,7 @@ struct MonitorView: View {
     var onOpenRecordings: () -> Void
     var onOnboardingCompleted: () -> Void
 
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("com.sleeptalkrecorder.hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @State private var showOnboarding = false
     @State private var calibrationBannerMessage: String?
@@ -29,6 +30,16 @@ struct MonitorView: View {
                         meterAndThresholdCard
                         if recorder.permissionState == .denied {
                             permissionDeniedCard
+                        }
+                        if recorder.state == .interrupted {
+                            Button {
+                                recorder.resumeAfterInterruptionNow()
+                            } label: {
+                                Label("Resume Monitoring Now", systemImage: "arrow.clockwise")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.orange)
                         }
                         chargingTipBanner
                         controlButton
@@ -64,6 +75,12 @@ struct MonitorView: View {
             }
             .onDisappear {
                 if recorder.isMicTesting {
+                    recorder.stopMicTest()
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                // マイクテストのまま画面を閉じても、バックグラウンドでマイクを使い続けない
+                if phase == .background, recorder.isMicTesting {
                     recorder.stopMicTest()
                 }
             }
@@ -433,6 +450,9 @@ struct MonitorView: View {
         case .recording:
             return String(localized: "Recording stops and saves automatically after silence.")
         case .interrupted:
+            if recorder.resumeAfterInterruptionFailed {
+                return String(localized: "Could not resume automatically. Tap \"Resume Monitoring Now\" to continue.")
+            }
             return String(localized: "Paused due to a phone call or alarm. Attempting automatic resume...")
         }
     }
@@ -491,7 +511,7 @@ private struct MorningSummarySheet: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
 
-                        if summary.endedAutomatically {
+                        if summary.endedAutomatically && !summary.endedDueToLowStorage {
                             Text("Ended automatically by timer")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)

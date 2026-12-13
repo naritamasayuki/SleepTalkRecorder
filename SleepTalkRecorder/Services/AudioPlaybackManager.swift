@@ -11,6 +11,8 @@ final class AudioPlaybackManager: NSObject, AVAudioPlayerDelegate {
     private(set) var isPlaying: Bool = false
     private(set) var currentTime: TimeInterval = 0
     private(set) var duration: TimeInterval = 0
+    /// 最後まで再生し終えた回数（レビュー依頼など「聞き終わった」契機に使う）
+    private(set) var completedPlaybackCount = 0
     var errorMessage: String?
 
     private var player: AVAudioPlayer?
@@ -143,6 +145,9 @@ final class AudioPlaybackManager: NSObject, AVAudioPlayerDelegate {
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor [weak self] in
+            if flag {
+                self?.completedPlaybackCount += 1
+            }
             self?.stop()
         }
     }

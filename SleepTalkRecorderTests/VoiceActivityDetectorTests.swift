@@ -119,4 +119,21 @@ final class VoiceActivityDetectorTests: XCTestCase {
         XCTAssertEqual(detector.process(decibels: -20.0, bufferDuration: 0.25), .continueRecording)
         XCTAssertEqual(detector.process(decibels: -50.0, bufferDuration: 2.0), .finishRecording(shouldSave: true))
     }
+
+    func testDiscardsIsolatedClicksBelowHalfActiveSpeech() {
+        let settings = RecorderSettings(
+            thresholdDecibels: -35.0,
+            silenceTimeoutSeconds: 2.0,
+            minimumDurationSeconds: 0.4,
+            preRollSeconds: 1.0,
+            dimScreenDuringMonitoring: true
+        )
+        var detector = VoiceActivityDetector(settings: settings)
+
+        // 0.08秒の単発ノイズが0.5秒空いて2回だけ（activeSpeech=0.16秒 < 0.2秒）は除外する
+        XCTAssertEqual(detector.process(decibels: -20.0, bufferDuration: 0.08), .startRecording)
+        XCTAssertEqual(detector.process(decibels: -50.0, bufferDuration: 0.5), .continueRecording)
+        XCTAssertEqual(detector.process(decibels: -20.0, bufferDuration: 0.08), .continueRecording)
+        XCTAssertEqual(detector.process(decibels: -50.0, bufferDuration: 2.0), .finishRecording(shouldSave: false))
+    }
 }

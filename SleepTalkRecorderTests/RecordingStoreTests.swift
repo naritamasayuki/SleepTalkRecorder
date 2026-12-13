@@ -292,4 +292,49 @@ final class RecordingStoreTests: XCTestCase {
         store.add(item2)
         XCTAssertEqual(store.unreadCount, 1)
     }
+
+    func testSettingsMigrationFromLegacyDefaultMinimumDuration() {
+        let suiteName = "SleepTalkRecorderMigrationTest_\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let legacySettings = RecorderSettings(
+            thresholdDecibels: -35.0,
+            silenceTimeoutSeconds: 3.0,
+            minimumDurationSeconds: 0.8,
+            preRollSeconds: 1.5,
+            dimScreenDuringMonitoring: true
+        )
+        legacySettings.save(to: defaults)
+
+        let migrated = RecorderSettings.load(from: defaults)
+        XCTAssertEqual(migrated.minimumDurationSeconds, 0.4, accuracy: 0.001)
+
+        // 移行後にユーザーが 0.8 を再度選んだ場合は保持される
+        var updated = migrated
+        updated.minimumDurationSeconds = 0.8
+        updated.save(to: defaults)
+        let reloaded = RecorderSettings.load(from: defaults)
+        XCTAssertEqual(reloaded.minimumDurationSeconds, 0.8, accuracy: 0.001)
+    }
+
+    func testGroupedByNightCombinesOvernightClips() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
+
+        let night1BeforeMidnight = calendar.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 23, minute: 40))!
+        let night1AfterMidnight = calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 2, minute: 15))!
+        let night2 = calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 23, minute: 50))!
+
+        let items = [
+            RecordingItem(fileName: "a.m4a", createdAt: night1BeforeMidnight, duration: 2.0, peakDecibels: -25.0),
+            RecordingItem(fileName: "b.m4a", createdAt: night1AfterMidnight, duration: 3.0, peakDecibels: -22.0),
+            RecordingItem(fileName: "c.m4a", createdAt: night2, duration: 1.5, peakDecibels: -28.0)
+        ]
+
+        let sections = RecordingStore.groupedByNight(items, calendar: calendar)
+        XCTAssertEqual(sections.count, 2)
+        XCTAssertEqual(sections[0].items.map(\.fileName), ["c.m4a"])
+        XCTAssertEqual(sections[1].items.map(\.fileName), ["b.m4a", "a.m4a"])
+    }
 }
